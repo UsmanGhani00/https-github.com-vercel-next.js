@@ -44,6 +44,10 @@ export const getExtensionRegexString = (
   return `(?:\\.(${staticExtensions.join('|')})|(\\.(${dynamicExtensions.join('|')})))`
 }
 
+export function isMetadataRouteStaticFile(pathname: string) {
+  return isMetadataRouteFile(pathname, [], true)
+}
+
 /**
  * Determine if the file is a metadata route file entry
  * @param appDirRelativePath the relative file path to app/
@@ -64,7 +68,7 @@ export function isMetadataRouteFile(
   // Match the optional variants like /opengraph-image2, /icon-a102f4.png, etc.
   const variantsMatcher = '\\d?'
   // The -\w{6} is the suffix that normalized from group routes;
-  const groupSuffix = strictlyMatchExtensions ? '' : '(-\\w{6})?'
+  const groupSuffix = '(-\\w{6})?'
 
   const suffixMatcher = `${variantsMatcher}${groupSuffix}`
 

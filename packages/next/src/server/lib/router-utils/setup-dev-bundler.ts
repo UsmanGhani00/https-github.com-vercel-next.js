@@ -34,6 +34,7 @@ import { getSortedRoutes } from '../../../shared/lib/router/utils'
 import {
   getStaticInfoIncludingLayouts,
   sortByPageExts,
+  copyMetadataStaticFiles,
 } from '../../../build/entries'
 import { verifyTypeScriptSetup } from '../../../lib/verify-typescript-setup'
 import { verifyPartytownSetup } from '../../../lib/verify-partytown-setup'
@@ -329,6 +330,7 @@ async function startWatcher(
       },
     })
     const fileWatchTimes = new Map()
+    const previousMetadataFiles = new Set<string>()
     let enabledTypeScript = usingTypeScript
     let previousClientRouterFilters: any
     let previousConflictingPagePaths: Set<string> = new Set()
@@ -349,6 +351,7 @@ async function startWatcher(
       const appRoutes: Array<{ route: string; filePath: string }> = []
       const layoutRoutes: Array<{ route: string; filePath: string }> = []
       const slots: Array<{ name: string; parent: string }> = []
+      const currentMetadataFiles = new Set<string>()
 
       let envChange = false
       let tsconfigChange = false
@@ -395,6 +398,29 @@ async function startWatcher(
           if (watchTimeChange) {
             tsconfigChange = true
           }
+          continue
+        }
+
+        if (appDir && validFileMatcher.isMetadataRouteStaticFile(fileName)) {
+          currentMetadataFiles.add(fileName)
+
+          if (watchTimeChange) {
+            const relativePath = `/${path.relative(appDir, fileName)}`
+            try {
+              await copyMetadataStaticFiles({
+                appDir,
+                pagesType: PAGE_TYPES.APP,
+                pagePaths: [relativePath],
+                distDir,
+                pageExtensions: nextConfig.pageExtensions,
+              })
+            } catch (error) {
+              Log.error(
+                `Failed to copy metadata file ${relativePath}: ${error instanceof Error ? error.message : String(error)}`
+              )
+            }
+          }
+
           continue
         }
 
@@ -1011,6 +1037,34 @@ async function startWatcher(
           })
         }
         prevSortedRoutes = sortedRoutes
+
+        if (appDir) {
+          for (const previousFile of previousMetadataFiles) {
+            if (!currentMetadataFiles.has(previousFile)) {
+              const targetPath = path.join(
+                distDir,
+                'static',
+                'metadata',
+                path.relative(appDir, previousFile)
+              )
+
+              try {
+                if (fs.existsSync(targetPath)) {
+                  await fs.promises.unlink(targetPath)
+                }
+              } catch (error) {
+                Log.error(
+                  `Failed to remove metadata file ${targetPath}: ${error instanceof Error ? error.message : String(error)}`
+                )
+              }
+            }
+          }
+
+          previousMetadataFiles.clear()
+          for (const file of currentMetadataFiles) {
+            previousMetadataFiles.add(file)
+          }
+        }
 
         if (usingTypeScript) {
           const routeTypesManifest = await createRouteTypesManifest({

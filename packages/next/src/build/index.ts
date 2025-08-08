@@ -107,6 +107,7 @@ import {
 import type { EventBuildFeatureUsage } from '../telemetry/events'
 import { Telemetry } from '../telemetry/storage'
 import {
+  copyMetadataStaticFiles,
   createPagesMapping,
   collectAppFiles,
   getStaticInfoIncludingLayouts,
@@ -1245,6 +1246,7 @@ export default async function build(
               pageExtensions: config.pageExtensions,
               pagesDir,
               appDir,
+              isExportMode: config.output === 'export',
             })
           )
 
@@ -1260,6 +1262,22 @@ export default async function build(
               appDir,
             })
           )
+
+        // TODO(jiwon): Export mode has bug in resolving metadata files in dynamic routes.
+        // Follow up to support export mode with copied metadata files.
+        if (config.output !== 'export') {
+          await nextBuildSpan
+            .traceChild('copy-metadata-static-files')
+            .traceAsyncFn(() =>
+              copyMetadataStaticFiles({
+                appDir,
+                pagesType: PAGE_TYPES.APP,
+                pagePaths: appPaths,
+                distDir,
+                pageExtensions: config.pageExtensions,
+              })
+            )
+        }
 
         NextBuildContext.mappedAppPages = mappedAppPages
       }

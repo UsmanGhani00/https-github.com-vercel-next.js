@@ -12,7 +12,8 @@ import type {
 import type { LoadedEnvFiles } from '@next/env'
 import type { AppLoaderOptions } from './webpack/loaders/next-app-loader'
 
-import { posix, join, dirname, extname, normalize } from 'path'
+import { posix, join, dirname, extname, normalize, parse } from 'path'
+import { copyFile, mkdir, stat, writeFile } from 'fs/promises'
 import { stringify } from 'querystring'
 import fs from 'fs'
 import {
@@ -80,6 +81,8 @@ import { createValidFileMatcher } from '../server/lib/find-page-file'
 import { isReservedPage } from './utils'
 import { isParallelRouteSegment } from '../shared/lib/segment'
 import { ensureLeadingSlash } from '../shared/lib/page-path/ensure-leading-slash'
+import { getNamedRouteRegex } from '../shared/lib/router/utils/route-regex'
+import { normalizeRouteRegex } from '../lib/load-custom-routes'
 
 /**
  * Collect app pages and layouts from the app directory
@@ -448,6 +451,7 @@ export async function createPagesMapping({
   pagesType,
   pagesDir,
   appDir,
+  isExportMode,
 }: {
   isDev: boolean
   pageExtensions: PageExtensions
@@ -455,6 +459,8 @@ export async function createPagesMapping({
   pagesType: PAGE_TYPES
   pagesDir: string | undefined
   appDir: string | undefined
+  // TODO(jiwon): This is a temporary flag to exclude copying metadata files in export mode.
+  isExportMode?: boolean
 }): Promise<MappedPages> {
   const isAppRoute = pagesType === 'app'
   const pages: MappedPages = {}
@@ -483,7 +489,16 @@ export async function createPagesMapping({
       )
     )
 
-    let route = pagesType === 'app' ? normalizeMetadataRoute(pageKey) : pageKey
+    let route =
+      pagesType === 'app'
+        ? normalizeMetadataRoute(pageKey, isExportMode)
+        : pageKey
+
+    if (route.endsWith('/__static_metadata_file__')) {
+      // These files will be copied under {distDir}/static/metadata/...
+      // and served as static files on requests.
+      return
+    }
 
     if (
       pagesType === 'app' &&
@@ -551,6 +566,96 @@ export async function createPagesMapping({
       return {}
     }
   }
+}
+
+export async function copyMetadataStaticFiles({
+  distDir,
+  pagePaths,
+  appDir,
+  pagesType,
+  pageExtensions,
+}: {
+  distDir: string
+  pagePaths: string[]
+  appDir: string
+  pagesType: PAGE_TYPES
+  pageExtensions: PageExtensions
+}) {
+  if (pagesType !== PAGE_TYPES.APP) {
+    return
+  }
+
+  const staticMetadataRoutesManifest: Record<
+    string,
+    {
+      regex: string
+      sourcePage: string
+    }
+  > = {}
+
+  const promises = pagePaths.map<Promise<void>>(async (pagePath) => {
+    const pageKey = getPageFromPath(pagePath, pageExtensions)
+    const route = normalizeMetadataRoute(pageKey)
+
+    if (!route.endsWith('/__static_metadata_file__')) {
+      return
+    }
+
+    const filePath = join(appDir, pagePath)
+    const routePath = normalizeAppPath(
+      route.replace('/__static_metadata_file__', '')
+    )
+    const targetPath = join(distDir, 'static', 'metadata', routePath)
+
+    const filename = parse(filePath).name
+    // Use 'includes' since they can have suffixes.
+    const isTwitter = filename.includes('twitter-image')
+    const isOpenGraph = filename.includes('opengraph-image')
+
+    if (isTwitter || isOpenGraph) {
+      const imgName = isTwitter ? 'Twitter' : 'Open Graph'
+      // Twitter image file size limit is 5MB.
+      // General Open Graph image file size limit is 8MB.
+      // x-ref: https://developer.x.com/en/docs/x-for-websites/cards/overview/summary
+      // x-ref(facebook): https://developers.facebook.com/docs/sharing/webmasters/images
+      const fileSizeLimit = isTwitter ? 5 : 8
+      const fileSizeInMB = (await stat(filePath)).size / (1024 * 1024)
+
+      if (fileSizeInMB > fileSizeLimit) {
+        // In Turbopack, the path is simplified as [project]/..., so match for consistency.
+        const turbopackStyleFilePath = filePath.replace(appDir, '[project]/app')
+        const imgPath = process.env.TURBOPACK
+          ? turbopackStyleFilePath
+          : filePath
+
+        throw new Error(
+          `File size for ${imgName} image "${imgPath}" exceeds ${fileSizeLimit}MB. ` +
+            `(Current: ${fileSizeInMB.toFixed(2)}MB)\n` +
+            'Read more: https://nextjs.org/docs/app/api-reference/file-conventions/metadata/opengraph-image#image-files-jpg-png-gif'
+        )
+      }
+    }
+
+    await mkdir(dirname(targetPath), { recursive: true })
+    await copyFile(filePath, targetPath)
+
+    // Copied method from pageToRoute()
+    const routeRegex = getNamedRouteRegex(routePath, {
+      prefixRouteKeys: true,
+    })
+    staticMetadataRoutesManifest[routePath] = {
+      regex: normalizeRouteRegex(routeRegex.re.source),
+      sourcePage: `_next/static/metadata${routePath}`,
+    }
+  })
+
+  await Promise.all(promises)
+  // This manifest is generated to be compatible with Vercel CLI.
+  await writeFile(
+    join(distDir, 'static-metadata-routes-manifest.json'),
+    JSON.stringify(staticMetadataRoutesManifest, null, 2),
+    'utf-8'
+  )
 }
 
 export interface CreateEntrypointsParams {
