@@ -658,6 +658,14 @@ export function trackAllowedDynamicAccess(
     return
   } else if (hasMetadataRegex.test(componentStack)) {
     dynamicValidation.hasDynamicMetadata = true
+    // Metadata image files inside dynamic routes need to access the dynamic
+    // params to resolve their href in link tags, which will trigger postpone.
+    // This is ok for streaming metadata because the MetadataResolver is wrapped
+    // with Suspense. For non-streaming metadata i.e. user-agent bot requests,
+    // the metadata will be resolved in getMetadataReady() and dynamic rendered.
+    if (workStore.resolvingMetadataImage) {
+      dynamicValidation.hasAllowedDynamic = true
+    }
     return
   } else if (hasViewportRegex.test(componentStack)) {
     dynamicValidation.hasDynamicViewport = true
