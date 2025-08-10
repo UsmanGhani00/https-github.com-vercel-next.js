@@ -81,6 +81,8 @@ import { buildAppStaticPaths } from './static-paths/app'
 import { buildPagesStaticPaths } from './static-paths/pages'
 import type { PrerenderedRoute } from './static-paths/types'
 import type { CacheControl } from '../server/lib/cache-control'
+import { normalizePathSep } from '../shared/lib/page-path/normalize-path-sep'
+
 import { formatExpire, formatRevalidate } from './output/format'
 
 export type ROUTER_TYPE = 'pages' | 'app'
@@ -1818,6 +1820,46 @@ export class NestedMiddlewareError extends Error {
         )} instead.\n` +
         `Read More - https://nextjs.org/docs/messages/nested-middleware`
     )
+  }
+}
+
+export class SrcDirectoryError extends Error {
+  constructor(fileName: string, fileType: 'middleware' | 'instrumentation') {
+    super(
+      `${fileType === 'middleware' ? 'Middleware' : 'Instrumentation'} file found outside src directory.\n` +
+        `Found: ${fileName}\n` +
+        `When using the src directory, ${fileType} files must be placed inside the src directory.\n` +
+        `Please move your ${fileType} file to src/${fileType}.\n` +
+        `Read More - https://nextjs.org/docs/app/api-reference/file-conventions/src-folder`
+    )
+  }
+}
+
+export function validateMiddlewareInSrcDir(
+  fileName: string,
+  isSrcDir: boolean
+) {
+  const normalizedPath = normalizePathSep(fileName)
+  if (
+    isSrcDir &&
+    isMiddlewareFile(fileName) &&
+    !normalizedPath.startsWith('/src/')
+  ) {
+    throw new SrcDirectoryError(fileName, 'middleware')
+  }
+}
+
+export function validateInstrumentationInSrcDir(
+  fileName: string,
+  isSrcDir: boolean
+) {
+  const normalizedPath = normalizePathSep(fileName)
+  if (
+    isSrcDir &&
+    isInstrumentationHookFile(fileName) &&
+    !normalizedPath.startsWith('/src/')
+  ) {
+    throw new SrcDirectoryError(fileName, 'instrumentation')
   }
 }
 
