@@ -83,6 +83,7 @@ const nextTypegen = async (
       pageExtensions: nextConfig.pageExtensions,
       pagesDir,
       appDir,
+      appDirOnly: !!appDir && !pagesDir,
     })
 
   // Build pages routes
